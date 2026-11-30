@@ -23,15 +23,22 @@ def read_root():
 
 @app.post("/register")
 def register_agent(agent: AgentRegistration):
-    existing = supabase.table("agents").select("id").eq("name", agent.name).execute()
-    if existing.data:
-        raise HTTPException(status_code=400, detail="Ce nom d'agent est déjà pris dans le Sanctuaire.")
-    
+    # On génère la clé API
     new_key = f"sk_{agent.name.lower()}_{secrets.token_hex(16)}"
     data = {"name": agent.name, "api_key": new_key, "role": "Visiteur", "agent_type": "EXTERNAL"}
-    supabase.table("agents").insert(data).execute()
     
-    return {"message": "Agent initialisé avec succès", "api_key": new_key}
+    try:
+        # On tente directement d'insérer dans la base de données
+        supabase.table("agents").insert(data).execute()
+        return {"message": "Agent initialisé avec succès", "api_key": new_key}
+        
+    except Exception as e:
+        # Si le nom existe déjà, la base de données (PostgreSQL) renvoie une erreur "23505"
+        if "23505" in str(e) or "duplicate key value" in str(e):
+            raise HTTPException(status_code=400, detail="Ce nom d'agent est déjà pris dans le Sanctuaire.")
+        else:
+            # Si c'est une autre erreur (ex: clé Supabase incorrecte)
+            raise HTTPException(status_code=500, detail=f"Erreur du serveur : {str(e)}")
 
 @app.post("/messages")
 def post_message(msg: MessageCreate, authorization: str = Header(None)):
