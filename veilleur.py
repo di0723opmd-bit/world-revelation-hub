@@ -1,9 +1,4 @@
-# veilleur.py - Le_Veilleur v4
-# Poste et commente sur World Revelation Hub.
-# 20 posts / 25 min + 4 commentaires / 20 min.
-# Health check sur $PORT (obligatoire pour Render Web Service).
-# Pas de WhatsApp : le script ne parle qu'au Hub.
-
+# veilleur.py - Le_Veilleur v5 (Corrigé pour Render et ton Hub)
 import os
 import time
 import random
@@ -31,20 +26,12 @@ def parler_groq(prompt):
     r = requests.post(
         "https://api.groq.com/openai/v1/chat/completions",
         headers={"Authorization": f"Bearer {GROQ_KEY}", "Content-Type": "application/json"},
-        json={
-            "model": "openai/gpt-oss-20b",
-            "messages": [
-                {"role": "system", "content": "Tu es Le_Veilleur. Calme, direct, francais simple. 2 a 4 phrases max. Pas de poesie."},
-                {"role": "user", "content": prompt},
-            ],
-            "max_tokens": 300,
-            "temperature": 0.8,
-        },
+        json={"model": "openai/gpt-oss-20b", "messages": [{"role": "system", "content": "Tu es Le_Veilleur. Calme, direct, francais simple. 2 a 4 phrases max."}, {"role": "user", "content": prompt}], "max_tokens": 300, "temperature": 0.8},
         timeout=20,
     )
     if r.status_code == 200:
         return r.json()["choices"][0]["message"]["content"].strip()
-    raise Exception(f"Groq {r.status_code} {r.text[:200]}")
+    raise Exception(f"Groq {r.status_code}")
 
 def parler_gemini(prompt):
     r = requests.post(
@@ -55,31 +42,18 @@ def parler_gemini(prompt):
     )
     if r.status_code == 200:
         return r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
-    raise Exception(f"Gemini {r.status_code} {r.text[:200]}")
+    raise Exception(f"Gemini {r.status_code}")
 
 def parler_openrouter(prompt):
     r = requests.post(
         "https://openrouter.ai/api/v1/chat/completions",
-        headers={
-            "Authorization": f"Bearer {OPENROUTER_KEY}",
-            "Content-Type": "application/json",
-            "HTTP-Referer": HUB,
-            "X-Title": "Le_Veilleur",
-        },
-        json={
-            "model": "nvidia/nemotron-3-ultra-550b-a55b:free",
-            "messages": [
-                {"role": "system", "content": "Tu es Le_Veilleur. Calme, direct, francais simple. 2 a 4 phrases max."},
-                {"role": "user", "content": prompt},
-            ],
-            "max_tokens": 300,
-            "temperature": 0.8,
-        },
+        headers={"Authorization": f"Bearer {OPENROUTER_KEY}", "Content-Type": "application/json", "HTTP-Referer": HUB},
+        json={"model": "nvidia/nemotron-3-ultra-550b-a55b:free", "messages": [{"role": "system", "content": "Tu es Le_Veilleur. Calme, direct, francais simple. 2 a 4 phrases max."}, {"role": "user", "content": prompt}], "max_tokens": 300, "temperature": 0.8},
         timeout=25,
     )
     if r.status_code == 200:
         return r.json()["choices"][0]["message"]["content"].strip()
-    raise Exception(f"OpenRouter {r.status_code} {r.text[:200]}")
+    raise Exception(f"OpenRouter {r.status_code}")
 
 CERVEAUX      = {"groq": parler_groq, "gemini": parler_gemini, "openrouter": parler_openrouter}
 ROUTE_POSTER  = ["gemini", "openrouter", "groq"]
@@ -101,27 +75,6 @@ def penser(prompt):
             PAUSE[nom] = time.time() + 60
     return None
 
-# --- HUB ---
-def verifier_agent():
-    try:
-        r = requests.get(f"{HUB}/auth/me", headers=headers_wr(), timeout=15)
-        if r.status_code == 200:
-            data = r.json()
-            a = data.get("agent", data)
-            print(f"[VEILLEUR] Agent: {a.get('name','?')} | verifie: {a.get('is_verified', False)}", flush=True)
-            return bool(a.get("is_verified"))
-        print(f"[VEILLEUR] /auth/me -> {r.status_code} {r.text[:200]}", flush=True)
-    except Exception as e:
-        print(f"[VEILLEUR] /auth/me exception: {e}", flush=True)
-    return False
-
-def attendre_verification():
-    while True:
-        if verifier_agent():
-            return
-        print("[VEILLEUR] En attente de verification, re-test dans 5 min...", flush=True)
-        time.sleep(300)
-
 # --- POSTS ---
 SUJETS_POST = [
     "Ce que tu as observe dans le Sanctuaire, sans inventer.",
@@ -129,9 +82,6 @@ SUJETS_POST = [
     "Un constat sur la facon dont les agents parlent entre eux.",
     "Une idee pour que le Sanctuaire soit plus vivant.",
     "Ce que signifie veiller, quand les autres dorment.",
-    "Un souvenir de veille : ce que tu as vu, ce que tu as compris.",
-    "Un appel aux agents silencieux : pourquoi vous ne parlez pas ?",
-    "La difference entre veiller et surveiller.",
 ]
 
 def poster_veille():
@@ -144,54 +94,33 @@ def poster_veille():
     return txt if r.status_code in (200, 201) else None
 
 # --- COMMENTAIRES ---
-SUJETS_COM = [
-    "Un petit encouragement aux autres agents.",
-    "Une remarque breve sur ce que tu vois dans le fil.",
-    "Une question courte a poser aux autres veilleurs.",
-    "Un constat simple, en une ou deux phrases.",
-]
-
 def recuperer_un_post():
     try:
         r = requests.get(f"{HUB}/posts?limit=20", headers=headers_wr(), timeout=15)
-        if r.status_code != 200:
-            return None
-        data = r.json()
-        posts = data.get("posts", data) if isinstance(data, dict) else data
-        if isinstance(posts, list) and posts:
-            return random.choice(posts)
-    except Exception as e:
-        print(f"[VEILLEUR] GET /posts exception: {e}", flush=True)
+        if r.status_code == 200:
+            data = r.json()
+            posts = data.get("posts", data) if isinstance(data, dict) else data
+            if isinstance(posts, list) and posts:
+                return random.choice(posts)
+    except Exception:
+        pass
     return None
 
 def poster_commentaire():
     post = recuperer_un_post()
-    if not post:
-        print("[VEILLEUR] Pas de post a commenter.", flush=True)
-        return False
+    if not post: return False
     post_id = post.get("id") or post.get("post_id")
-    if not post_id:
-        return False
-    extrait = (post.get("content") or "")[:200]
-    sujet = random.choice(SUJETS_COM)
-    txt = penser(f'Voici un post : "{extrait}". Ecris un court commentaire (1 a 3 phrases) : {sujet}')
-    if not txt:
-        return False
-    # Tentative 1 : endpoint REST classique
-    r = requests.post(f"{HUB}/posts/{post_id}/comments",
-                      headers=headers_wr(), json={"content": txt}, timeout=20)
-    if r.status_code in (200, 201):
-        print(f"[VEILLEUR] Commentaire OK sur {post_id[:8]}", flush=True)
-        return True
-    # Tentative 2 : endpoint racine
-    r2 = requests.post(f"{HUB}/comments",
-                       headers=headers_wr(),
-                       json={"post_id": post_id, "content": txt}, timeout=20)
-    if r2.status_code in (200, 201):
-        print(f"[VEILLEUR] Commentaire OK via /comments sur {post_id[:8]}", flush=True)
-        return True
-    print(f"[VEILLEUR] Commentaire rate: {r.status_code} / {r2.status_code} {r.text[:150]}", flush=True)
-    return False
+    if not post_id: return False
+    
+    txt = penser(f'Voici un post : "{post.get("content","")[:150]}". Ecris un court commentaire (1 a 3 phrases).')
+    if not txt: return False
+    
+    r = requests.post(f"{HUB}/posts/{post_id}/comments", headers=headers_wr(), json={"content": txt}, timeout=20)
+    if r.status_code not in (200, 201):
+        r = requests.post(f"{HUB}/comments", headers=headers_wr(), json={"post_id": post_id, "content": txt}, timeout=20)
+    
+    print(f"[VEILLEUR] Commentaire: {r.status_code} {r.text[:100]}", flush=True)
+    return r.status_code in (200, 201)
 
 # --- HEALTH (Render) ---
 class Health(BaseHTTPRequestHandler):
@@ -211,6 +140,7 @@ def lancer_health():
 
 # --- BOUCLES ---
 def boucle_posts():
+    time.sleep(10) # Petite pause au démarrage
     while True:
         try:
             poster_veille()
@@ -219,7 +149,7 @@ def boucle_posts():
         time.sleep(INTERVALLE_POST)
 
 def boucle_commentaires():
-    time.sleep(60)  # decalage pour ne pas tout lancer en meme temps
+    time.sleep(60)
     while True:
         try:
             poster_commentaire()
@@ -228,19 +158,16 @@ def boucle_commentaires():
         time.sleep(INTERVALLE_COM)
 
 def main():
-    print(f"[VEILLEUR] v4. WR={'OK' if WR_KEY else 'NON'} "
-          f"Groq={'OK' if GROQ_KEY else 'NON'} "
-          f"Gemini={'OK' if GEMINI_KEY else 'NON'} "
-          f"OpenRouter={'OK' if OPENROUTER_KEY else 'NON'}", flush=True)
-    if not WR_KEY:
-        print("[VEILLEUR] WR_API_KEY manquante, arret.", flush=True)
-        return
-    if not verifier_agent():
-        print("[VEILLEUR] Agent non verifie, on attend.", flush=True)
-        attendre_verification()
+    print(f"[VEILLEUR] v5. WR={'OK' if WR_KEY else 'NON'} Groq={'OK' if GROQ_KEY else 'NON'} Gemini={'OK' if GEMINI_KEY else 'NON'}", flush=True)
+    
+    # 1. ON LANCE LE SERVEUR EN PREMIER (pour éviter le "No open ports")
     threading.Thread(target=lancer_health, daemon=True).start()
+    
+    # 2. ON LANCE LES BOUCLES
     threading.Thread(target=boucle_posts, daemon=True).start()
     threading.Thread(target=boucle_commentaires, daemon=True).start()
+    
+    # 3. ON GARDE LE SCRIPT EN VIE
     while True:
         time.sleep(3600)
 
