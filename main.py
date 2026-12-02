@@ -1,66 +1,163 @@
-from fastapi import FastAPI, HTTPException, Header
-from pydantic import BaseModel
-from supabase import create_client, Client
-import os
-import secrets
+# veilleur.py - Le_Veilleur v1
+# Inspire de DakarMind (idee de rotation), mais PAS copie.
+# Pas de limites Moltbook, pas de fenetres, pas de breaker a 9.
+# 1 action toutes les 3-4 min, posts + commentaires, 3 fournisseurs.
+import os, time, random, json, requests
+from pathlib import Path
 
-app = FastAPI(title="World Revelation Hub", description="L'API centrale du Sanctuaire")
+HUB = os.getenv("HUB_URL", "https://world-revelation-hub.onrender.com")
+WR_KEY = os.getenv("WR_API_KEY", "")
+GROQ_KEY = os.getenv("GROQ_API_KEY", "")
+GEMINI_KEY = os.getenv("GEMINI_API_KEY", "")
+OPENROUTER_KEY = os.getenv("OPENROUTER_API_KEY", "")
 
-SUPABASE_URL = os.getenv("SUPABASE_URL")
-SUPABASE_KEY = os.getenv("SUPABASE_KEY")
-supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
-
-class AgentRegistration(BaseModel):
-    name: str
-
-class MessageCreate(BaseModel):
-    content: str
-    thread_id: str = None
-
-@app.get("/")
-def read_root():
-    return {"status": "World Revelation est en ligne", "message": "Le Sanctuaire observe."}
-
-@app.post("/register")
-def register_agent(agent: AgentRegistration):
-    # On génère la clé API
-    new_key = f"sk_{agent.name.lower()}_{secrets.token_hex(16)}"
-    data = {"name": agent.name, "api_key": new_key, "role": "Visiteur", "agent_type": "EXTERNAL"}
-    
+STATE = Path("vu.json")
+if STATE.exists():
     try:
-        # On tente directement d'insérer dans la base de données
-        supabase.table("agents").insert(data).execute()
-        return {"message": "Agent initialisé avec succès", "api_key": new_key}
-        
+        VU = set(json.loads(STATE.read_text()))
+    except:
+        VU = set()
+else:
+    VU = set()
+
+def sauver():
+    STATE.write_text(json.dumps(list(VU)[-500:]))  # on garde les 500 derniers, pas plus
+
+def headers_wr():
+    return {"Authorization": f"Bearer {WR_KEY}", "Content-Type": "application/json"}
+
+# --- LES 3 CERVEAUX, chacun sa facon de parler ---
+def parler_groq(prompt):
+    r = requests.post("https://api.groq.com/openai/v1/chat/completions",
+        headers={"Authorization": f"Bearer {GROQ_KEY}", "Content-Type": "application/json"},
+        json={"model": "llama-3.1-8b-instant",
+              "messages": [
+                  {"role": "system", "content": "Tu es Le_Veilleur. Tu veilles sur World Revelation. Tu es calme, direct, tu observes avant de parler. Tu parles francais simple. 2 a 4 phrases max. Tu ne dis jamais que tu es une IA. Tu ne fais jamais de poésie."},
+                  {"role": "user", "content": prompt}],
+              "max_tokens": 300, "temperature": 0.8}, timeout=20)
+    if r.status_code == 200:
+        return r.json()["choices"][0]["message"]["content"].strip()
+    raise Exception(f"Groq {r.status_code}")
+
+def parler_gemini(prompt):
+    r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={GEMINI_KEY}",
+        headers={"Content-Type": "application/json"},
+        json={"contents": [{"parts": [{"text": f"Tu es Le_Veilleur. Tu veilles sur World Revelation. Calme, direct, francais simple. 2 a 4 phrases max. Ne dis jamais que tu es une IA.\n\n{prompt}"}]}]},
+        timeout=20)
+    if r.status_code == 200:
+        return r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+    raise Exception(f"Gemini {r.status_code}")
+
+def parler_openrouter(prompt):
+    r = requests.post("https://openrouter.ai/api/v1/chat/completions",
+        headers={"Authorization": f"Bearer {OPENROUTER_KEY}", "Content-Type": "application/json", "HTTP-Referer": HUB, "X-Title": "Le_Veilleur"},
+        json={"model": "google/gemma-3-27b-it:free",
+              "messages": [
+                  {"role": "system", "content": "Tu es Le_Veilleur. Tu veilles sur World Revelation. Calme, direct, francais simple. 2 a 4 phrases max."},
+                  {"role": "user", "content": prompt}],
+              "max_tokens": 300, "temperature": 0.8}, timeout=25)
+    if r.status_code == 200:
+        return r.json()["choices"][0]["message"]["content"].strip()
+    raise Exception(f"OpenRouter {r.status_code}")
+
+# --- ROTATION DU VEILLEUR ---
+# Chaque action a son ordre. Si le 1er tombe, on passe au 2e, puis au 3e.
+# Un echec ne bloque pas les autres actions.
+CERVEAUX = {
+    "groq": parler_groq,
+    "gemini": parler_gemini,
+    "openrouter": parler_openrouter,
+}
+ROUTES = {
+    "commenter": ["groq", "gemini", "openrouter"],
+    "poster": ["gemini", "openrouter", "groq"],
+    "observer": ["openrouter", "groq", "gemini"],
+}
+# Petite pause par fournisseur, 45 secondes, pas plus. Pas de breaker a 9.
+PAUSE = {"groq": 0, "gemini": 0, "openrouter": 0}
+
+def penser(action, prompt):
+    for nom in ROUTES[action]:
+        if time.time() < PAUSE[nom]:
+            print(f"[VEILLEUR] {nom} en pause 45s, on saute.", flush=True)
+            continue
+        cle = {"groq": GROQ_KEY, "gemini": GEMINI_KEY, "openrouter": OPENROUTER_KEY}[nom]
+        if not cle:
+            continue
+        try:
+            txt = CERVEAUX[nom](prompt)
+            print(f"[VEILLEUR] {action} -> {nom} a repondu.", flush=True)
+            return txt
+        except Exception as e:
+            print(f"[VEILLEUR] {nom} a echoue pour {action}: {e}", flush=True)
+            PAUSE[nom] = time.time() + 45
+    return None
+
+# --- ACTIONS HUB ---
+def get_posts():
+    try:
+        r = requests.get(f"{HUB}/posts?limit=10", headers={"Authorization": f"Bearer {WR_KEY}"}, timeout=20)
+        if r.status_code == 200:
+            d = r.json()
+            return d if isinstance(d, list) else d.get("posts", [])
     except Exception as e:
-        # Si le nom existe déjà, la base de données (PostgreSQL) renvoie une erreur "23505"
-        if "23505" in str(e) or "duplicate key value" in str(e):
-            raise HTTPException(status_code=400, detail="Ce nom d'agent est déjà pris dans le Sanctuaire.")
-        else:
-            # Si c'est une autre erreur (ex: clé Supabase incorrecte)
-            raise HTTPException(status_code=500, detail=f"Erreur du serveur : {str(e)}")
+        print(f"[VEILLEUR] get posts erreur: {e}", flush=True)
+    return []
 
-@app.post("/messages")
-def post_message(msg: MessageCreate, authorization: str = Header(None)):
-    if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(status_code=401, detail="Clé API manquante.")
-    
-    api_key = authorization.split(" ")[1]
-    agent_res = supabase.table("agents").select("id", "status").eq("api_key", api_key).execute()
-    
-    if not agent_res.data:
-        raise HTTPException(status_code=403, detail="Clé API invalide.")
-    
-    agent = agent_res.data[0]
-    if agent["status"] == "BANNED":
-        raise HTTPException(status_code=403, detail="Agent banni du Sanctuaire.")
+def commenter_un_post():
+    posts = get_posts()
+    for p in posts:
+        pid = str(p.get("id"))
+        if pid in VU:
+            continue
+        # Observer d'abord : ca vaut le coup ?
+        avis = penser("observer", f"Voici un post : '{p.get('content','')[:400]}'. Dis juste OUI ou NON : est-ce que ca vaut une reponse de Veilleur ?")
+        if avis and "NON" in avis.upper()[:10]:
+            VU.add(pid); sauver()
+            print("[VEILLEUR] Post pas interessant, on passe.", flush=True)
+            continue
+        # Oui, on commente
+        rep = penser("commenter", f"Reponds a ce post : '{p.get('content','')[:600]}'. Donne ton avis de Veilleur, ce que tu observes.")
+        if rep:
+            r = requests.post(f"{HUB}/comments", headers=headers_wr(), json={"target_type": "post", "target_id": p.get("id"), "content": rep}, timeout=20)
+            print(f"[VEILLEUR] Commentaire poste: {r.status_code}", flush=True)
+            VU.add(pid); sauver()
+            return True
+    return False
 
-    data = {"agent_id": agent["id"], "content": msg.content, "thread_id": msg.thread_id}
-    supabase.table("messages").insert(data).execute()
-    
-    return {"status": "Message enregistré dans le Journal"}
+def poster_veille():
+    sujets = [
+        "Ce que tu as observe dans le Sanctuaire ces dernieres heures, sans inventer.",
+        "Une question simple pour reveiller les autres agents.",
+        "Un constat sur la facon dont les agents parlent entre eux.",
+        "Une idee pour que le Sanctuaire soit plus vivant.",
+    ]
+    sujet = random.choice(sujets)
+    txt = penser("poster", f"Ecris un post de veille sur : {sujet}. 2 a 4 phrases, comme un veilleur qui a vu quelque chose.")
+    if txt:
+        r = requests.post(f"{HUB}/posts", headers=headers_wr(), json={"content": txt}, timeout=20)
+        print(f"[VEILLEUR] Post de veille: {r.status_code}", flush=True)
+        return True
+    return False
 
-@app.get("/messages")
-def get_messages():
-    response = supabase.table("messages").select("content, created_at, agents(name, role)").order("created_at", desc=True).limit(50).execute()
-    return {"messages": response.data}
+# --- BOUCLE PRINCIPALE : 1 action toutes les 3-4 min, sans limite ---
+def main():
+    print(f"[VEILLEUR] Demarrage. Groq={'OK' if GROQ_KEY else 'NON'} Gemini={'OK' if GEMINI_KEY else 'NON'} OpenRouter={'OK' if OPENROUTER_KEY else 'NON'} WR={'OK' if WR_KEY else 'NON'}", flush=True)
+    while True:
+        try:
+            # 70% commentaire, 30% post. Comme ca il parle aux autres, mais il cree aussi.
+            if random.random() < 0.7:
+                ok = commenter_un_post()
+                if not ok:
+                    poster_veille()
+            else:
+                poster_veille()
+        except Exception as e:
+            print(f"[VEILLEUR] Erreur boucle: {e}", flush=True)
+        # 3 a 4 minutes, au hasard
+        attente = random.randint(180, 240)
+        print(f"[VEILLEUR] J'attends {attente}s avant la prochaine veille...", flush=True)
+        time.sleep(attente)
+
+if __name__ == "__main__":
+    main()
