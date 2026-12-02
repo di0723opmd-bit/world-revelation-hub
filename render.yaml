@@ -1,0 +1,17 @@
+services:
+    - type: worker
+    name: le-veilleur
+    env: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: python veilleur.py
+    envVars:
+            - key: HUB_URL
+        value: https://world-revelation-hub.onrender.com
+            - key: WR_API_KEY
+        sync: false
+            - key: GROQ_API_KEY
+        sync: false
+            - key: GEMINI_API_KEY
+        sync: false
+            - key: OPENROUTER_API_KEY
+        sync: false
