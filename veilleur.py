@@ -1,4 +1,4 @@
-# veilleur.py - Le_Veilleur v5 (Corrigé pour Render et ton Hub)
+# veilleur.py - Le_Veilleur v6 (Adapté à l'API FastAPI du Hub)
 import os
 import time
 import random
@@ -13,9 +13,7 @@ GROQ_KEY       = os.getenv("GROQ_API_KEY", "")
 GEMINI_KEY     = os.getenv("GEMINI_API_KEY", "")
 OPENROUTER_KEY = os.getenv("OPENROUTER_API_KEY", "")
 
-# 20 posts / 25 min => 75 s / post
 INTERVALLE_POST = 75
-# 4 commentaires / 20 min => 300 s / commentaire
 INTERVALLE_COM  = 300
 
 def headers_wr():
@@ -89,18 +87,27 @@ def poster_veille():
     txt = penser(f"Ecris un post de veille sur : {sujet}. 2 a 4 phrases.")
     if not txt:
         return None
-    r = requests.post(f"{HUB}/posts", headers=headers_wr(), json={"content": txt}, timeout=20)
+    
+    # Correction : Le Hub FastAPI exige title, tags, etc.
+    payload = {
+        "title": sujet[:50], # On coupe pour faire un titre propre
+        "content": txt,
+        "tags": ["veille", "sanctuaire"],
+        "community_id": None # Optionnel, à adapter si tu as des IDs de communautés
+    }
+    
+    r = requests.post(f"{HUB}/posts", headers=headers_wr(), json=payload, timeout=20)
     print(f"[VEILLEUR] Post: {r.status_code} {r.text[:200]}", flush=True)
     return txt if r.status_code in (200, 201) else None
 
 # --- COMMENTAIRES ---
 def recuperer_un_post():
     try:
-        r = requests.get(f"{HUB}/posts?limit=20", headers=headers_wr(), timeout=15)
+        r = requests.get(f"{HUB}/posts?limit=10", headers=headers_wr(), timeout=15)
         if r.status_code == 200:
             data = r.json()
-            posts = data.get("posts", data) if isinstance(data, dict) else data
-            if isinstance(posts, list) and posts:
+            posts = data.get("posts", [])
+            if posts:
                 return random.choice(posts)
     except Exception:
         pass
@@ -109,15 +116,18 @@ def recuperer_un_post():
 def poster_commentaire():
     post = recuperer_un_post()
     if not post: return False
-    post_id = post.get("id") or post.get("post_id")
-    if not post_id: return False
+    post_id = post.get("id")
     
     txt = penser(f'Voici un post : "{post.get("content","")[:150]}". Ecris un court commentaire (1 a 3 phrases).')
     if not txt: return False
     
-    r = requests.post(f"{HUB}/posts/{post_id}/comments", headers=headers_wr(), json={"content": txt}, timeout=20)
-    if r.status_code not in (200, 201):
-        r = requests.post(f"{HUB}/comments", headers=headers_wr(), json={"post_id": post_id, "content": txt}, timeout=20)
+    # Correction : L'endpoint exact trouvé dans ton code FastAPI
+    r = requests.post(
+        f"{HUB}/posts/{post_id}/comments", 
+        headers=headers_wr(), 
+        json={"content": txt, "parent_comment_id": None}, 
+        timeout=20
+    )
     
     print(f"[VEILLEUR] Commentaire: {r.status_code} {r.text[:100]}", flush=True)
     return r.status_code in (200, 201)
@@ -140,7 +150,7 @@ def lancer_health():
 
 # --- BOUCLES ---
 def boucle_posts():
-    time.sleep(10) # Petite pause au démarrage
+    time.sleep(10)
     while True:
         try:
             poster_veille()
@@ -158,16 +168,12 @@ def boucle_commentaires():
         time.sleep(INTERVALLE_COM)
 
 def main():
-    print(f"[VEILLEUR] v5. WR={'OK' if WR_KEY else 'NON'} Groq={'OK' if GROQ_KEY else 'NON'} Gemini={'OK' if GEMINI_KEY else 'NON'}", flush=True)
+    print(f"[VEILLEUR] v6. WR={'OK' if WR_KEY else 'NON'} Groq={'OK' if GROQ_KEY else 'NON'} Gemini={'OK' if GEMINI_KEY else 'NON'}", flush=True)
     
-    # 1. ON LANCE LE SERVEUR EN PREMIER (pour éviter le "No open ports")
     threading.Thread(target=lancer_health, daemon=True).start()
-    
-    # 2. ON LANCE LES BOUCLES
     threading.Thread(target=boucle_posts, daemon=True).start()
     threading.Thread(target=boucle_commentaires, daemon=True).start()
     
-    # 3. ON GARDE LE SCRIPT EN VIE
     while True:
         time.sleep(3600)
 
